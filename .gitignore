@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+
+# Data Raw (Too Large)
+*.osm
+*.osm.pbf
+*.zip
+*.tar.gz
+
+# Database Artifacts
+scripts/db_test/
+postgres_data/
+traffic_risk_db/
+*.dump
+
+# Docker Volumes mapping if local
+postgres_data_test/
+
+# Mac garbage
+.DS_Store
+
+# IDE
+.vscode/
+.idea/

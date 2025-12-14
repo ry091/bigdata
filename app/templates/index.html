@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Santiago Traffic Risk - Control Manual</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Segoe UI', sans-serif;
+            background: #0f0f13;
+            color: #eee;
+        }
+
+        #map {
+            height: 100vh;
+            width: 100vw;
+        }
+
+        #controls {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            z-index: 1000;
+            background: rgba(15, 15, 20, 0.95);
+            padding: 20px;
+            border-radius: 8px;
+            border: 1px solid #333;
+            width: 320px;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.8);
+        }
+
+        h2 {
+            margin: 0 0 15px 0;
+            font-size: 1.2rem;
+            color: #4facfe;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .coord-group {
+            display: flex;
+            gap: 5px;
+            margin-bottom: 10px;
+        }
+
+        label {
+            font-size: 0.8rem;
+            color: #aaa;
+            display: block;
+            margin-bottom: 4px;
+        }
+
+        input[type="number"],
+        input[type="datetime-local"] {
+            background: #222;
+            border: 1px solid #444;
+            color: #fff;
+            padding: 8px;
+            border-radius: 4px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+
+        .layer-toggles {
+            background: #1a1a1a;
+            padding: 10px;
+            border-radius: 4px;
+            margin: 15px 0;
+            display: flex;
+            gap: 15px;
+        }
+
+        .layer-toggles label {
+            margin: 0;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+        }
+
+        button {
+            width: 100%;
+            padding: 12px;
+            background: #0066cc;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        button:hover {
+            background: #0052a3;
+        }
+
+        #results {
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid #333;
+            display: none;
+        }
+
+        .risk-badge {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-weight: bold;
+            font-size: 0.8rem;
+        }
+
+        .suggestion-card {
+            background: #1e2820;
+            border: 1px solid #2e4830;
+            padding: 10px;
+            margin-top: 8px;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+
+        .suggestion-card:hover {
+            background: #2e4830;
+        }
+
+        .suggestion-card strong {
+            color: #4ade80;
+            display: block;
+        }
+
+        .suggestion-card small {
+            color: #aaa;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="controls">
+        <h2>📡 Ruteo Predictivo</h2>
+        <div
+            style="font-size: 0.75rem; color: #888; margin-bottom: 10px; border-bottom: 1px solid #333; padding-bottom: 5px;">
+            <span style="color:#00ff00">●</span> Bajo (<1.1x) <span style="color:#ffaa00">●</span> Medio (<1.5x) <span
+                    style="color:#ff0000">●</span> Alto (>1.5x)
+        </div>
+
+        <!-- Origen -->
+        <label>Origen (Lat / Lon)</label>
+        <div class="coord-group">
+            <input type="number" id="start_lat" placeholder="Lat (-33...)" step="0.000001" value="-33.4429">
+            <input type="number" id="start_lon" placeholder="Lon (-70...)" step="0.000001" value="-70.6539">
+        </div>
+
+        <!-- Destino -->
+        <label>Destino (Lat / Lon)</label>
+        <div class="coord-group">
+            <input type="number" id="end_lat" placeholder="Lat (-33...)" step="0.000001" value="-33.5513">
+            <input type="number" id="end_lon" placeholder="Lon (-70...)" step="0.000001" value="-70.7920">
+        </div>
+
+        <!-- Tiempo -->
+        <label>Fecha y Hora Salida</label>
+        <input type="datetime-local" id="departure_time">
+
+        <!-- Capas -->
+        <div class="layer-toggles">
+            <label><input type="checkbox" id="chk_live" checked onchange="toggleLayer('live')"> Tráfico Vivo</label>
+            <label><input type="checkbox" id="chk_hist" checked onchange="toggleLayer('hist')"> Histórico</label>
+        </div>
+
+        <button onclick="calculate()">Calculando Ruta...</button>
+        <div id="status" style="margin-top:5px; font-size:0.8rem; color:#f55;"></div>
+
+        <!-- Panel Resultados -->
+        <div id="results">
+            <div id="risk_display"></div>
+            <div id="suggestions_list"></div>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // 1. Init Fecha (Ahora)
+        try {
+            const now = new Date();
+            now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+            document.getElementById('departure_time').value = now.toISOString().slice(0, 16);
+        } catch (e) { console.error("Error date init", e); }
+
+        // 2. Mapa
+        const map = L.map('map').setView([-33.45, -70.66], 12);
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; CartoDB', maxZoom: 19
+        }).addTo(map);
+
+        // 3. Layers Managers
+        const layers = {
+            route: L.geoJSON(null, { style: { color: '#00ff00', weight: 6, opacity: 0.9, shadowBlur: 10, shadowColor: "#00ff00" } }).addTo(map),
+            live: L.geoJSON(null, {
+                pointToLayer: (f, latlng) => L.circleMarker(latlng, {
+                    radius: 4,
+                    fillColor: f.properties.congestion === 'negro' ? '#000' : '#f00',
+                    color: '#fff', weight: 0.5, fillOpacity: 0.8
+                })
+            }).addTo(map),
+            hist: L.geoJSON(null, {
+                style: { color: '#ff6600', weight: 2, opacity: 0.6, dashArray: '4' }
+            }).addTo(map)
+        };
+
+        // Load Initial Data
+        fetch('/api/risk-segments').then(r => r.json()).then(d => layers.live.addData(d)).catch(e => console.log(e));
+
+        // Carga "Big Data" Dinamica (Viewport Loading)
+        function loadHistoricalInBounds() {
+            if (!document.getElementById('chk_hist').checked) return;
+
+            const b = map.getBounds();
+            const url = `/api/historical-risk?min_lon=${b.getWest()}&min_lat=${b.getSouth()}&max_lon=${b.getEast()}&max_lat=${b.getNorth()}`;
+
+            fetch(url)
+                .then(r => r.json())
+                .then(d => {
+                    layers.hist.clearLayers(); // Limpiar tiles viejos
+                    if (d && d.features) layers.hist.addData(d);
+                })
+                .catch(e => console.error(e));
+        }
+
+        // Eventos de Mapa para Carga Dinamica
+        map.on('moveend', loadHistoricalInBounds);
+
+        // Toggle Layer logica
+        function toggleLayer(name) {
+            if (document.getElementById('chk_' + name).checked) {
+                map.addLayer(layers[name]);
+                if (name === 'hist') loadHistoricalInBounds(); // Cargar inmediatemente si se activa
+            } else {
+                map.removeLayer(layers[name]);
+            }
+        }
+
+        // Init load
+        loadHistoricalInBounds();
+
+        // 4. Markers Logic
+        let startMarker, endMarker;
+        function updateMarkers() {
+            const sl = parseFloat(document.getElementById('start_lat').value);
+            const slo = parseFloat(document.getElementById('start_lon').value);
+            const el = parseFloat(document.getElementById('end_lat').value);
+            const elo = parseFloat(document.getElementById('end_lon').value);
+
+            if (!isNaN(sl) && !isNaN(slo)) {
+                if (startMarker) map.removeLayer(startMarker);
+                startMarker = L.marker([sl, slo]).addTo(map).bindPopup("Origen");
+            }
+            if (!isNaN(el) && !isNaN(elo)) {
+                if (endMarker) map.removeLayer(endMarker);
+                endMarker = L.marker([el, elo]).addTo(map).bindPopup("Destino");
+            }
+        }
+
+        // 5. Calculation
+        function calculate() {
+            updateMarkers();
+            const sl = document.getElementById('start_lat').value;
+            const slo = document.getElementById('start_lon').value;
+            const el = document.getElementById('end_lat').value;
+            const elo = document.getElementById('end_lon').value;
+            const time = document.getElementById('departure_time').value;
+
+            if (!sl || !slo || !el || !elo) {
+                document.getElementById('status').innerText = "Faltan coordenadas";
+                return;
+            }
+
+            document.getElementById('status').innerText = "Procesando...";
+            document.getElementById('results').style.display = 'none';
+            layers.route.clearLayers();
+
+            const url = `/api/route?start_lat=${sl}&start_lon=${slo}&end_lat=${el}&end_lon=${elo}&time_iso=${time}`;
+
+            fetch(url)
+                .then(res => res.json())
+                .then(data => {
+                    if (data.error) throw data.error;
+
+                    document.getElementById('status').innerText = "";
+                    layers.route.addData(data);
+                    map.fitBounds(layers.route.getBounds(), { padding: [50, 50] });
+
+                    // Display Results & Suggestions
+                    const props = data.properties || {};
+                    const factor = props.ml_factor || 1.0;
+                    let suggestions = props.suggestions || [];
+                    // Por robustez, si es string parsearlo
+                    if (typeof suggestions === 'string') {
+                        try { suggestions = JSON.parse(suggestions); } catch (e) { suggestions = []; }
+                    }
+
+                    // Risk Badge
+                    let riskHtml = `Riesgo Estimado: `;
+                    if (factor > 1.5) riskHtml += `<span class="risk-badge" style="background:#cc0000">ALTO (${factor.toFixed(2)}x)</span>`;
+                    else if (factor > 1.1) riskHtml += `<span class="risk-badge" style="background:#cc8800">MEDIO (${factor.toFixed(2)}x)</span>`;
+                    else riskHtml += `<span class="risk-badge" style="background:#00cc00; color:#000">BAJO (${factor.toFixed(2)}x)</span>`;
+                    document.getElementById('risk_display').innerHTML = riskHtml;
+
+                    // Suggestions List
+                    const list = document.getElementById('suggestions_list');
+                    list.innerHTML = "";
+
+                    if (suggestions && suggestions.length > 0) {
+                        list.innerHTML = `<h4 style="margin:10px 0 5px 0; font-size:0.9rem">🕒 Horarios Recomendados:</h4>`;
+                        suggestions.forEach(s => {
+                            const div = document.createElement('div');
+                            div.className = 'suggestion-card';
+                            div.innerHTML = `<strong>A las ${s.time}</strong><small>${s.improvement}</small>`;
+                            div.onclick = () => applyTime(s.time);
+                            list.appendChild(div);
+                        });
+                    } else if (factor > 1.3) {
+                        list.innerHTML = `<p style="color:#aaa; font-size:0.8rem; margin-top:10px">No se encontraron mejores horarios en las próximas 3 horas.</p>`;
+                    }
+
+                    document.getElementById('results').style.display = 'block';
+                })
+                .catch(err => {
+                    console.error(err);
+                    document.getElementById('status').innerText = "Error: " + err;
+                });
+        }
+
+        function applyTime(timeStr) {
+            const input = document.getElementById('departure_time');
+            const [h, m] = timeStr.split(':');
+            const d = new Date(input.value);
+            d.setHours(h);
+            d.setMinutes(m);
+            d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+            input.value = d.toISOString().slice(0, 16);
+            calculate();
+        }
+    </script>
+
+</body>
+
+</html>
